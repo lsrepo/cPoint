@@ -53,9 +53,9 @@ Historical articles are never backfilled.
   bare `assert`s, printing `OK: ...` on success, non-zero exit on
   failure. `check_db.py`/`check_migrate.py`/`check_sync.py`/
   `check_sync_vocab.py`/`check_podcast.py`/`check_sync_podcast.py` need
-  only the system Python (stdlib); `check_server.py` needs the venv
-  active (`source venv/bin/activate`) since it imports `server` →
-  `fastapi`.
+  only the system Python (stdlib); `check_server.py` and `check_tts.py`
+  need the venv active (`source venv/bin/activate`) since they import
+  `server` → `fastapi` and `tts` → `edge_tts`.
 
 ## Before claiming something works
 
@@ -63,7 +63,8 @@ Historical articles are never backfilled.
   checks/check_sync.py checks/check_sync_vocab.py checks/check_podcast.py
   checks/check_sync_podcast.py` and (venv active)
   `checks/check_server.py checks/check_vocab.py
-  checks/check_vocab_request.py checks/check_server_vocab.py`.
+  checks/check_vocab_request.py checks/check_server_vocab.py
+  checks/check_tts.py`.
 - `cd frontend && npm run lint` — expect exactly 7 warnings, all
   reviewed and accepted, not bugs to fix: 5 `react(set-state-in-effect)`
   in components that reset state at the top of a data-loading
@@ -180,9 +181,13 @@ workaround and would be a video podcast as far as Apple is concerned).
   `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`,
   `PODCAST_MEDIA_BASE_URL`), not in this repo. If they're unset the
   workflow skips podcast publish and still commits new articles. The
-  same skip happens in `docker-entrypoint.sh`, which runs
-  `sync_podcast.py` after `sync_articles.py` so a container that *does*
-  have R2 env vars can catch up if the Action didn't.
+  workflow commits `articles.db` immediately after `sync_articles.py`,
+  *before* podcast publish, so an edge-tts failure cannot discard
+  articles that were already fetched. A second commit lands any new
+  `podcast_episodes` rows if publish succeeds. The same skip happens
+  in `docker-entrypoint.sh`, which runs `sync_podcast.py` after
+  `sync_articles.py` so a container that *does* have R2 env vars can
+  catch up if the Action didn't.
 - **Apple's crawler vs Bot Fight Mode.** The feed and cover are on
   `cpoint.paklau.com` (Cloudflare-proxied). If Connect or the Podcasts
   app 403s `/podcast.xml`, allowlist `iTunes` / `AppleCoreMedia` (or the
@@ -207,10 +212,11 @@ FastAPI/Vite example elsewhere).
 
 **Daily sync → redeploy loop.** `.github/workflows/sync-articles.yml` runs
 `sync_articles.py` then `sync_podcast.py` on a schedule (06:00 HKT /
-22:00 UTC cron, plus `workflow_dispatch` for manual runs) and, only if
-`articles.db` actually changed (new articles and/or new
-`podcast_episodes` rows), commits and pushes it to `main` as
-`github-actions[bot]`. The
+22:00 UTC cron, plus `workflow_dispatch` for manual runs). It commits
+and pushes `articles.db` to `main` as `github-actions[bot]` twice if
+needed: once after new articles land, and again after new
+`podcast_episodes` rows. A podcast/TTS failure still fails the job, but
+the article commit has already been pushed. The
 live deployment is on Dokploy with GitOps watching `main`, so that push is
 what triggers the rebuild + redeploy — there's no separate deploy step or
 webhook configured in this repo, Dokploy does it on its own by watching
