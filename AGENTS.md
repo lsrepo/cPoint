@@ -189,8 +189,11 @@ workaround and would be a video podcast as far as Apple is concerned).
   workflow skips podcast publish and still commits new articles. The
   workflow commits `articles.db` immediately after `sync_articles.py`,
   *before* podcast publish, so an edge-tts failure cannot discard
-  articles that were already fetched. A second commit lands any new
-  `podcast_episodes` rows if publish succeeds. The same skip happens
+  articles that were already fetched. `sync_podcast.py` keeps going
+  after a per-article TTS failure and still records the episodes that
+  did synthesize. A second commit lands those `podcast_episodes` rows
+  even if a later article failed, then the job exits non-zero so the
+  missing episodes are retried. The same skip happens
   in `docker-entrypoint.sh`, which runs `sync_podcast.py` after
   `sync_articles.py` so a container that *does* have R2 env vars can
   catch up if the Action didn't.
@@ -222,7 +225,8 @@ FastAPI/Vite example elsewhere).
 and pushes `articles.db` to `main` as `github-actions[bot]` twice if
 needed: once after new articles land, and again after new
 `podcast_episodes` rows. A podcast/TTS failure still fails the job, but
-the article commit has already been pushed. The
+the article commit has already been pushed, and any episodes that did
+synthesize are committed before that failure. The
 live deployment is on Dokploy with GitOps watching `main`, so that push is
 what triggers the rebuild + redeploy — there's no separate deploy step or
 webhook configured in this repo, Dokploy does it on its own by watching
