@@ -177,7 +177,7 @@ def main():
         conn.close()
 
         cache_dir = os.path.join(tmp, "tts_cache")
-        _make_fixture_cache(cache_dir, "1", "cmn")
+        _make_fixture_cache(cache_dir, "1", "yue")
 
         server_code = f"""
 import db

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Warm the last 5 days' Cantonese/Mandarin read-aloud audio on the live
+"""Warm the last 5 days' Cantonese read-aloud audio on the live
 production site, so a 7:30am HKT visitor never hits tts.py's cold-generation
 latency (a minute or more per article, see server.py's /audio endpoint).
 Hits production's own /api/article/{nid}/audio/{lang} endpoint -- the same
@@ -14,7 +14,7 @@ import sys
 import urllib.request
 
 DEFAULT_BASE_URL = "https://cpoint.paklau.com"
-LANGS = ("cmn", "yue")
+LANGS = ("yue",)
 DAYS = 5
 
 # See sync_vocab.py: Cloudflare's Bot Fight Mode blocklists urllib's

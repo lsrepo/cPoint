@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Verify tts._collect_raw retries transient edge-tts failures and
-gives up after TTS_ATTEMPTS. No network, no ffmpeg."""
+"""Verify tts._collect_raw retries, falls back across Cantonese voices,
+and gives up only after the voice chain is exhausted. No network, no ffmpeg."""
 import asyncio
 import os
 import sys
@@ -33,6 +33,13 @@ class FakeCommunicate:
             "retry_delay": self.retry_delay,
         })
         outcome = FakeCommunicate.outcomes.pop(0)
+        if outcome == "hang":
+            await asyncio.Event().wait()
+            return
+        if outcome == "hang-after-partial":
+            yield {"type": "audio", "data": b"partial"}
+            await asyncio.Event().wait()
+            return
         if isinstance(outcome, Exception):
             raise outcome
         yield {"type": "audio", "data": outcome}
@@ -56,29 +63,80 @@ async def _no_sleep(_seconds):
 def main():
     orig_edge = tts.edge_tts
     orig_sleep = tts.asyncio.sleep
-    orig_attempts = tts.TTS_ATTEMPTS
+    orig_chunk_timeout = tts.TTS_CHUNK_TIMEOUT_SECONDS
+    orig_attempt_timeout = tts.TTS_ATTEMPT_TIMEOUT_SECONDS
+    orig_yue_passes = tts.TTS_YUE_PASSES
     tts.asyncio.sleep = _no_sleep
     try:
         _install_fake([
-            FakeEdgeTTSException("closed before audio"),
             FakeEdgeTTSException("closed before audio"),
             b"mp3-bytes",
         ])
         raw = asyncio.run(tts._collect_raw("今日天氣幾好", "yue"))
         assert raw == b"mp3-bytes", raw
-        assert len(FakeCommunicate.calls) == 3, FakeCommunicate.calls
-        assert FakeCommunicate.calls[0]["voice"] == "zh-HK-WanLungNeural"
+        assert [c["voice"] for c in FakeCommunicate.calls] == [
+            "zh-HK-WanLungNeural",
+            "zh-HK-HiuGaaiNeural",
+        ], FakeCommunicate.calls
         assert FakeCommunicate.calls[0]["max_retries"] == tts.COMMUNICATE_MAX_RETRIES
-        print("OK: tts retries a transient edge-tts failure and then succeeds")
+        print("OK: yue falls back to the next Cantonese voice after a drop")
 
-        _install_fake([FakeEdgeTTSException("still closed")] * tts.TTS_ATTEMPTS)
+        _install_fake([
+            FakeEdgeTTSException("wanlung closed"),
+            FakeEdgeTTSException("hiugaai closed"),
+            b"hiumaan-bytes",
+        ])
+        raw = asyncio.run(tts._collect_raw("今日天氣幾好", "yue"))
+        assert raw == b"hiumaan-bytes", raw
+        assert [c["voice"] for c in FakeCommunicate.calls] == [
+            "zh-HK-WanLungNeural",
+            "zh-HK-HiuGaaiNeural",
+            "zh-HK-HiuMaanNeural",
+        ], FakeCommunicate.calls
+        print("OK: yue keeps falling back until a Cantonese voice returns audio")
+
+        tts.TTS_CHUNK_TIMEOUT_SECONDS = 0.05
+        tts.TTS_ATTEMPT_TIMEOUT_SECONDS = 1.0
+        _install_fake(["hang", b"fallback-bytes"])
+        raw = asyncio.run(tts._collect_raw("今日天氣幾好", "yue"))
+        assert raw == b"fallback-bytes", raw
+        assert [c["voice"] for c in FakeCommunicate.calls] == [
+            "zh-HK-WanLungNeural",
+            "zh-HK-HiuGaaiNeural",
+        ], FakeCommunicate.calls
+        print("OK: yue falls back when the primary Cantonese voice stalls")
+
+        _install_fake(["hang-after-partial", b"full-bytes"])
+        raw = asyncio.run(tts._collect_raw("今日天氣幾好", "yue"))
+        assert raw == b"full-bytes", raw
+        assert [c["voice"] for c in FakeCommunicate.calls] == [
+            "zh-HK-WanLungNeural",
+            "zh-HK-HiuGaaiNeural",
+        ], FakeCommunicate.calls
+        print("OK: yue does not keep partial audio from a stalled voice")
+        tts.TTS_CHUNK_TIMEOUT_SECONDS = orig_chunk_timeout
+        tts.TTS_ATTEMPT_TIMEOUT_SECONDS = orig_attempt_timeout
+
+        yue_attempts = len(tts.VOICE_CHAINS["yue"]) * tts.TTS_YUE_PASSES
+        _install_fake([FakeEdgeTTSException("still closed")] * yue_attempts)
         try:
             asyncio.run(tts._collect_raw("今日天氣幾好", "yue"))
-            raise AssertionError("expected TTSError after exhausting retries")
+            raise AssertionError("expected TTSError after exhausting Cantonese voices")
         except tts.TTSError as e:
             assert "still closed" in str(e), e
-        assert len(FakeCommunicate.calls) == tts.TTS_ATTEMPTS, FakeCommunicate.calls
-        print("OK: tts raises TTSError after exhausting retries")
+        assert len(FakeCommunicate.calls) == yue_attempts, FakeCommunicate.calls
+        assert all(c["voice"].startswith("zh-HK-") for c in FakeCommunicate.calls)
+        assert {c["voice"] for c in FakeCommunicate.calls} == set(tts.VOICE_CHAINS["yue"])
+        print("OK: yue raises TTSError only after every Cantonese voice fails")
+
+        _install_fake([b"should-not-run"])
+        try:
+            asyncio.run(tts._collect_raw("今天天气很好", "cmn"))
+            raise AssertionError("expected Mandarin to be disabled")
+        except tts.TTSError as e:
+            assert "unsupported lang" in str(e), e
+        assert FakeCommunicate.calls == [], FakeCommunicate.calls
+        print("OK: tts rejects Mandarin without calling edge-tts")
 
         try:
             asyncio.run(tts._collect_raw("hello", "nope"))
@@ -89,7 +147,9 @@ def main():
     finally:
         tts.edge_tts = orig_edge
         tts.asyncio.sleep = orig_sleep
-        tts.TTS_ATTEMPTS = orig_attempts
+        tts.TTS_CHUNK_TIMEOUT_SECONDS = orig_chunk_timeout
+        tts.TTS_ATTEMPT_TIMEOUT_SECONDS = orig_attempt_timeout
+        tts.TTS_YUE_PASSES = orig_yue_passes
 
 
 if __name__ == "__main__":

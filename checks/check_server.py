@@ -79,6 +79,10 @@ def main():
         res = client.get("/api/article/999")
         assert res.status_code == 404
 
+        res = client.get("/api/article/1/audio/cmn")
+        assert res.status_code == 404
+        assert res.json()["detail"] == "unsupported lang"
+
         server.SITE_URL = "https://cpoint.paklau.com"
         server.PODCAST_OWNER_EMAIL = "pak@example.com"
         res = client.get("/podcast.xml")

@@ -170,6 +170,12 @@ workaround and would be a video podcast as far as Apple is concerned).
   with `date >= PODCAST_START_DATE` (default `2026-11-09`) that aren't
   already in `podcast_episodes`. Running it against the full archive
   does not dump 2011–2026 into R2.
+- **Cantonese stays Cantonese.** `tts.py` starts `yue` on
+  `zh-HK-WanLungNeural`, then falls back to `zh-HK-HiuGaaiNeural` and
+  `zh-HK-HiuMaanNeural` if that voice drops, stalls, or times out. A
+  stalled stream is abandoned after `TTS_CHUNK_TIMEOUT_SECONDS` so the
+  first request can still return another zh-HK voice. Mandarin (`cmn`)
+  is disabled: the player requests `yue` only, and `/audio/cmn` 404s.
 - **`articles.db` holds enclosure metadata, R2 holds the bytes.** Same
   commit-and-push pattern as new articles: the GitHub Action writes
   `podcast_episodes` rows into the checked-in DB. `/podcast.xml` is a
