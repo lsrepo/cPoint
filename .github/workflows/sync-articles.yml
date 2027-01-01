@@ -21,6 +21,20 @@ jobs:
       - name: Run incremental sync
         run: python3 sync_articles.py
 
+      # Commit articles before podcast publish so a TTS failure cannot
+      # discard rows that sync_articles.py already fetched.
+      - name: Commit and push if articles.db changed
+        run: |
+          if git diff --quiet -- articles.db; then
+            echo "No new articles."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add articles.db
+          git commit -m "chore: sync articles $(date -u +%Y-%m-%d)"
+          git push
+
       - name: Publish new Cantonese podcast episodes
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -39,14 +53,14 @@ jobs:
           pip install -r requirements.txt
           python3 sync_podcast.py
 
-      - name: Commit and push if articles.db changed
+      - name: Commit and push podcast episode metadata
         run: |
           if git diff --quiet -- articles.db; then
-            echo "No new articles."
+            echo "No new podcast episodes."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add articles.db
-          git commit -m "chore: sync articles $(date -u +%Y-%m-%d)"
+          git commit -m "chore: sync podcast episodes $(date -u +%Y-%m-%d)"
           git push

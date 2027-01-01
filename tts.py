@@ -23,6 +23,7 @@ muted at first, unmuting immediately once playback has actually begun
 import asyncio
 import os
 import subprocess
+import sys
 
 import edge_tts
 
@@ -33,6 +34,16 @@ VOICES = {
 
 CACHE_DIR = "tts_cache"
 
+# edge-tts 7.4.1+ already retries ConnectionClosedBeforeAudio twice
+# (1s, then 2s). GitHub-hosted runners still see bursts where every
+# attempt in that short window is dropped, so wrap the whole request
+# in a longer outer retry. IncompleteAudio is not retried by the
+# library at all, because partial audio has already been yielded.
+TTS_ATTEMPTS = 4
+TTS_RETRY_BASE_SECONDS = 2.0
+COMMUNICATE_MAX_RETRIES = 4
+COMMUNICATE_RETRY_DELAY = 2.0
+
 
 class TTSError(Exception):
     pass
@@ -42,14 +53,23 @@ def cache_path(nid, lang):
     return os.path.join(CACHE_DIR, f"{nid}_{lang}.mp4")
 
 
-async def _collect_raw(text, lang):
-    voice = VOICES.get(lang)
-    if voice is None:
-        raise TTSError(f"unsupported lang: {lang}")
+def _communicate(text, voice):
+    try:
+        return edge_tts.Communicate(
+            text,
+            voice,
+            max_retries=COMMUNICATE_MAX_RETRIES,
+            retry_delay=COMMUNICATE_RETRY_DELAY,
+        )
+    except TypeError:
+        # Older edge-tts builds do not accept retry kwargs.
+        return edge_tts.Communicate(text, voice)
 
+
+async def _collect_raw_once(text, voice):
     chunks = bytearray()
     try:
-        communicate = edge_tts.Communicate(text, voice)
+        communicate = _communicate(text, voice)
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":
                 chunks.extend(chunk["data"])
@@ -59,6 +79,28 @@ async def _collect_raw(text, lang):
     if not chunks:
         raise TTSError("edge-tts returned no audio data")
     return bytes(chunks)
+
+
+async def _collect_raw(text, lang):
+    voice = VOICES.get(lang)
+    if voice is None:
+        raise TTSError(f"unsupported lang: {lang}")
+
+    last_error = None
+    for attempt in range(1, TTS_ATTEMPTS + 1):
+        try:
+            return await _collect_raw_once(text, voice)
+        except TTSError as e:
+            last_error = e
+            if attempt == TTS_ATTEMPTS:
+                break
+            wait = TTS_RETRY_BASE_SECONDS * (2 ** (attempt - 1))
+            print(
+                f"    TTS retry {attempt}/{TTS_ATTEMPTS - 1} after {wait:.1f}s ({e})",
+                file=sys.stderr,
+            )
+            await asyncio.sleep(wait)
+    raise last_error
 
 
 async def synthesize_to_cache(nid, lang, text):
