@@ -26,7 +26,8 @@ backend, React frontend.
 - **Cantonese podcast** — a public RSS feed of new columns read aloud in
   Cantonese (`/podcast.xml`), importable in Apple Podcasts. Historical
   articles are not backfilled; each newly synced article becomes one
-  episode.
+  episode. If the primary Hong Kong voice fails, synthesis falls back to
+  the other Cantonese neural voices so a new column can still be published.
 - **One-command Docker deployment** — see below; the container runs the
   same incremental sync in the background on startup.
 

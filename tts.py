@@ -27,9 +27,26 @@ import sys
 
 import edge_tts
 
+# Primary voice per language. Cantonese synthesis walks VOICE_CHAINS
+# if this voice drops or stalls; Mandarin stays on Xiaoxiao.
 VOICES = {
     "yue": "zh-HK-WanLungNeural",
     "cmn": "zh-CN-XiaoxiaoNeural",
+}
+
+# Cantonese fallbacks stay zh-HK. A full article can succeed on
+# HiuGaai while WanLung hangs after the handshake or after a few
+# audio chunks, so the first run tries the other Cantonese voices
+# before giving up. English HK voices are not used.
+VOICE_CHAINS = {
+    "yue": (
+        "zh-HK-WanLungNeural",
+        "zh-HK-HiuGaaiNeural",
+        "zh-HK-HiuMaanNeural",
+    ),
+    "cmn": (
+        "zh-CN-XiaoxiaoNeural",
+    ),
 }
 
 CACHE_DIR = "tts_cache"
@@ -43,6 +60,14 @@ TTS_ATTEMPTS = 4
 TTS_RETRY_BASE_SECONDS = 2.0
 COMMUNICATE_MAX_RETRIES = 4
 COMMUNICATE_RETRY_DELAY = 2.0
+
+# Healthy Cantonese streams deliver the first chunk in well under a
+# second and then keep gaps around 1s. A stalled voice can sit silent
+# after the handshake, or trickle a few chunks and then hang, so each
+# attempt is bounded and the next Cantonese voice is tried.
+TTS_CHUNK_TIMEOUT_SECONDS = 8.0
+TTS_ATTEMPT_TIMEOUT_SECONDS = 30.0
+TTS_YUE_PASSES = 2
 
 
 class TTSError(Exception):
@@ -66,40 +91,110 @@ def _communicate(text, voice):
         return edge_tts.Communicate(text, voice)
 
 
-async def _collect_raw_once(text, voice):
-    chunks = bytearray()
+async def _aclose_stream(stream):
+    aclose = getattr(stream, "aclose", None)
+    if aclose is None:
+        return
     try:
-        communicate = _communicate(text, voice)
-        async for chunk in communicate.stream():
+        await aclose()
+    except Exception:
+        pass
+
+
+async def _next_chunk(stream, voice):
+    """Read the next stream chunk, or raise TTSError if the voice stalls.
+
+    Cancelling ``__anext__`` on an async generator can surface as
+    StopAsyncIteration, so a timeout is detected by waiting on the task
+    rather than by catching TimeoutError from wait_for. That keeps a
+    mid-stream hang from looking like a finished synthesis.
+    """
+    task = asyncio.create_task(stream.__anext__())
+    done, pending = await asyncio.wait({task}, timeout=TTS_CHUNK_TIMEOUT_SECONDS)
+    if pending:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, StopAsyncIteration, Exception):
+            pass
+        raise TTSError(
+            f"edge-tts stalled after {TTS_CHUNK_TIMEOUT_SECONDS:.0f}s ({voice})"
+        )
+    try:
+        return task.result()
+    except StopAsyncIteration:
+        return None
+
+
+async def _stream_audio(text, voice):
+    chunks = bytearray()
+    communicate = _communicate(text, voice)
+    stream = communicate.stream()
+    try:
+        while True:
+            chunk = await _next_chunk(stream, voice)
+            if chunk is None:
+                break
             if chunk["type"] == "audio":
                 chunks.extend(chunk["data"])
     except edge_tts.exceptions.EdgeTTSException as e:
         raise TTSError(str(e)) from e
+    finally:
+        await _aclose_stream(stream)
 
     if not chunks:
         raise TTSError("edge-tts returned no audio data")
     return bytes(chunks)
 
 
-async def _collect_raw(text, lang):
-    voice = VOICES.get(lang)
-    if voice is None:
-        raise TTSError(f"unsupported lang: {lang}")
+async def _collect_raw_once(text, voice):
+    try:
+        return await asyncio.wait_for(
+            _stream_audio(text, voice),
+            timeout=TTS_ATTEMPT_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError as e:
+        raise TTSError(
+            f"edge-tts timed out after {TTS_ATTEMPT_TIMEOUT_SECONDS:.0f}s ({voice})"
+        ) from e
 
+
+def _voice_attempts(lang):
+    voices = VOICE_CHAINS.get(lang)
+    if not voices:
+        raise TTSError(f"unsupported lang: {lang}")
+    if lang == "yue":
+        return list(voices) * TTS_YUE_PASSES
+    return [voices[0]] * TTS_ATTEMPTS
+
+
+async def _collect_raw(text, lang):
+    voices = _voice_attempts(lang)
     last_error = None
-    for attempt in range(1, TTS_ATTEMPTS + 1):
+    for attempt, voice in enumerate(voices, start=1):
         try:
-            return await _collect_raw_once(text, voice)
+            raw = await _collect_raw_once(text, voice)
+            if attempt > 1:
+                print(
+                    f"    TTS succeeded with {voice} on attempt {attempt}/{len(voices)}",
+                    file=sys.stderr,
+                )
+            return raw
         except TTSError as e:
             last_error = e
-            if attempt == TTS_ATTEMPTS:
+            if attempt == len(voices):
                 break
-            wait = TTS_RETRY_BASE_SECONDS * (2 ** (attempt - 1))
+            next_voice = voices[attempt]
+            wait = 0.0 if next_voice != voice else TTS_RETRY_BASE_SECONDS * (
+                2 ** ((attempt - 1) % TTS_ATTEMPTS)
+            )
             print(
-                f"    TTS retry {attempt}/{TTS_ATTEMPTS - 1} after {wait:.1f}s ({e})",
+                f"    TTS {voice} failed ({e}); trying {next_voice}"
+                + (f" after {wait:.1f}s" if wait else ""),
                 file=sys.stderr,
             )
-            await asyncio.sleep(wait)
+            if wait:
+                await asyncio.sleep(wait)
     raise last_error
 
 
