@@ -59,8 +59,10 @@ COMMUNICATE_RETRY_DELAY = 2.0
 # after the handshake, or trickle a few chunks and then hang, so each
 # attempt is bounded and the next Cantonese voice is tried.
 TTS_CHUNK_TIMEOUT_SECONDS = 8.0
-TTS_ATTEMPT_TIMEOUT_SECONDS = 30.0
-TTS_YUE_PASSES = 2
+# A full article can take well over 30s on a GitHub runner even when
+# chunks keep arriving. Stall detection still abandons a silent voice.
+TTS_ATTEMPT_TIMEOUT_SECONDS = 120.0
+TTS_YUE_PASSES = 3
 
 
 class TTSError(Exception):

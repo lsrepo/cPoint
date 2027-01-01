@@ -65,6 +65,7 @@ def upload_episode(local_path, key, content_type):
 def sync(db_path, since_date, media_base_url, synthesize, upload):
     conn = db.connect(db_path)
     published = 0
+    failed = []
     tmpdir = tempfile.mkdtemp(prefix="cpoint-podcast-")
     try:
         for article in db.unpublished_articles_since(conn, since_date):
@@ -72,7 +73,12 @@ def sync(db_path, since_date, media_base_url, synthesize, upload):
                 continue
             nid = article["nid"]
             dest = os.path.join(tmpdir, f"{nid}.m4a")
-            duration_seconds = synthesize(nid, LANG, article["body"], dest)
+            try:
+                duration_seconds = synthesize(nid, LANG, article["body"], dest)
+            except Exception as e:
+                failed.append(nid)
+                print(f"  ! podcast yue nid={nid} synthesize failed: {e}", file=sys.stderr)
+                continue
             key = enclosure_key(nid)
             upload(dest, key, "audio/mp4")
             db.save_podcast_episode(
@@ -85,6 +91,10 @@ def sync(db_path, since_date, media_base_url, synthesize, upload):
             )
             published += 1
             print(f"  + podcast yue nid={nid} bytes={os.path.getsize(dest)} duration={duration_seconds}s")
+        if failed:
+            raise RuntimeError(
+                "podcast synthesize failed for nid(s): " + ", ".join(failed)
+            )
         return published
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

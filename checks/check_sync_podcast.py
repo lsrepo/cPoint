@@ -90,6 +90,7 @@ def main():
             os.remove(path)
 
     _check_upload_failure_does_not_record()
+    _check_tts_failure_keeps_earlier_episodes()
     _check_credentials_ready()
 
 
@@ -127,6 +128,55 @@ def _check_upload_failure_does_not_record():
         assert db.get_podcast_episode(conn, "50") is None
         conn.close()
         print("OK: sync_podcast does not record an episode if R2 upload fails")
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+
+
+def _check_tts_failure_keeps_earlier_episodes():
+    fd, path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    os.remove(path)
+    try:
+        conn = db.connect(path)
+        db.upsert_article(conn, "60", "Newer column", "2026-11-10", "http://x/60", "newer body", [])
+        db.upsert_article(conn, "61", "Older column", "2026-11-09", "http://x/61", "older body", [])
+        conn.commit()
+        conn.close()
+
+        synthesized = []
+
+        def fake_synthesize(nid, lang, text, dest_path):
+            synthesized.append(nid)
+            if nid == "60":
+                raise RuntimeError("tts down")
+            with open(dest_path, "wb") as f:
+                f.write(b"M4A" + nid.encode())
+            return 8
+
+        def fake_upload(local_path, key, content_type):
+            return None
+
+        try:
+            sync_podcast.sync(
+                path,
+                since_date="2026-11-09",
+                media_base_url="https://audio.example",
+                synthesize=fake_synthesize,
+                upload=fake_upload,
+            )
+            raise AssertionError("expected synthesize failure to propagate")
+        except RuntimeError as e:
+            assert "60" in str(e), e
+
+        conn = db.connect(path)
+        assert db.get_podcast_episode(conn, "60") is None
+        ep = db.get_podcast_episode(conn, "61")
+        assert ep is not None
+        assert ep["media_url"] == "https://audio.example/yue/61.m4a"
+        conn.close()
+        assert synthesized == ["60", "61"], synthesized
+        print("OK: sync_podcast records later episodes after an earlier TTS failure")
     finally:
         if os.path.exists(path):
             os.remove(path)

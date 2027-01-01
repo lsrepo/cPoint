@@ -36,6 +36,8 @@ jobs:
           git push
 
       - name: Publish new Cantonese podcast episodes
+        id: podcast
+        continue-on-error: true
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -54,6 +56,7 @@ jobs:
           python3 sync_podcast.py
 
       - name: Commit and push podcast episode metadata
+        if: always() && steps.podcast.outcome != 'skipped'
         run: |
           if git diff --quiet -- articles.db; then
             echo "No new podcast episodes."
@@ -64,3 +67,7 @@ jobs:
           git add articles.db
           git commit -m "chore: sync podcast episodes $(date -u +%Y-%m-%d)"
           git push
+
+      - name: Fail if podcast publish failed
+        if: steps.podcast.outcome == 'failure'
+        run: exit 1
