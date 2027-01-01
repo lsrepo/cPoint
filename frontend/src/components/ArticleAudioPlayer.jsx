@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-const LANGS = [
-  { value: "cmn", label: "普通話" },
-  { value: "yue", label: "粵語" },
-];
+const LANG = "yue";
 
 function formatTime(seconds) {
   if (!Number.isFinite(seconds)) return "0:00";
@@ -16,7 +13,6 @@ export default function ArticleAudioPlayer({ nid, autoPlay = false }) {
   const audioRef = useRef(null);
   const shouldPlayRef = useRef(autoPlay);
   const userPausedRef = useRef(false);
-  const [lang, setLang] = useState("cmn");
   const [status, setStatus] = useState("idle"); // idle | loading | playing | paused | error
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -72,7 +68,7 @@ export default function ArticleAudioPlayer({ nid, autoPlay = false }) {
           })
           .catch(() => setBlocked(true));
       });
-  }, [nid, lang]);
+  }, [nid]);
 
   const handleTogglePlay = () => {
     const audio = audioRef.current;
@@ -94,11 +90,6 @@ export default function ArticleAudioPlayer({ nid, autoPlay = false }) {
     setCurrentTime(t);
   };
 
-  const handleLangChange = (e) => {
-    shouldPlayRef.current = status === "playing" || status === "loading";
-    setLang(e.target.value);
-  };
-
   const progressPct = duration ? (currentTime / duration) * 100 : 0;
 
   return (
@@ -112,7 +103,7 @@ export default function ArticleAudioPlayer({ nid, autoPlay = false }) {
           or pause genuinely display:none media. */}
       <video
         ref={audioRef}
-        src={`/api/article/${nid}/audio/${lang}`}
+        src={`/api/article/${nid}/audio/${LANG}`}
         preload="none"
         style={{ position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
         onPlaying={() => setStatus("playing")}
@@ -131,16 +122,6 @@ export default function ArticleAudioPlayer({ nid, autoPlay = false }) {
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
       />
-      <select
-        className="audio-player-lang"
-        value={lang}
-        onChange={handleLangChange}
-        aria-label="朗讀語言"
-      >
-        {LANGS.map((l) => (
-          <option key={l.value} value={l.value}>{l.label}</option>
-        ))}
-      </select>
       <button
         type="button"
         className="audio-player-toggle"

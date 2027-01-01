@@ -175,7 +175,7 @@ workaround and would be a video podcast as far as Apple is concerned).
   `zh-HK-HiuMaanNeural` if that voice drops, stalls, or times out. A
   stalled stream is abandoned after `TTS_CHUNK_TIMEOUT_SECONDS` so the
   first request can still return another zh-HK voice. Mandarin (`cmn`)
-  stays on `zh-CN-XiaoxiaoNeural`.
+  is disabled: the player requests `yue` only, and `/audio/cmn` 404s.
 - **`articles.db` holds enclosure metadata, R2 holds the bytes.** Same
   commit-and-push pattern as new articles: the GitHub Action writes
   `podcast_episodes` rows into the checked-in DB. `/podcast.xml` is a

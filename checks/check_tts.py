@@ -63,7 +63,6 @@ async def _no_sleep(_seconds):
 def main():
     orig_edge = tts.edge_tts
     orig_sleep = tts.asyncio.sleep
-    orig_attempts = tts.TTS_ATTEMPTS
     orig_chunk_timeout = tts.TTS_CHUNK_TIMEOUT_SECONDS
     orig_attempt_timeout = tts.TTS_ATTEMPT_TIMEOUT_SECONDS
     orig_yue_passes = tts.TTS_YUE_PASSES
@@ -130,28 +129,14 @@ def main():
         assert {c["voice"] for c in FakeCommunicate.calls} == set(tts.VOICE_CHAINS["yue"])
         print("OK: yue raises TTSError only after every Cantonese voice fails")
 
-        _install_fake([
-            FakeEdgeTTSException("closed before audio"),
-            FakeEdgeTTSException("closed before audio"),
-            b"cmn-bytes",
-        ])
-        raw = asyncio.run(tts._collect_raw("今天天气很好", "cmn"))
-        assert raw == b"cmn-bytes", raw
-        assert [c["voice"] for c in FakeCommunicate.calls] == [
-            "zh-CN-XiaoxiaoNeural",
-            "zh-CN-XiaoxiaoNeural",
-            "zh-CN-XiaoxiaoNeural",
-        ], FakeCommunicate.calls
-        print("OK: cmn retries Xiaoxiao and does not switch to a Cantonese voice")
-
-        _install_fake([FakeEdgeTTSException("still closed")] * tts.TTS_ATTEMPTS)
+        _install_fake([b"should-not-run"])
         try:
             asyncio.run(tts._collect_raw("今天天气很好", "cmn"))
-            raise AssertionError("expected TTSError after exhausting Mandarin retries")
+            raise AssertionError("expected Mandarin to be disabled")
         except tts.TTSError as e:
-            assert "still closed" in str(e), e
-        assert len(FakeCommunicate.calls) == tts.TTS_ATTEMPTS, FakeCommunicate.calls
-        print("OK: cmn raises TTSError after exhausting retries")
+            assert "unsupported lang" in str(e), e
+        assert FakeCommunicate.calls == [], FakeCommunicate.calls
+        print("OK: tts rejects Mandarin without calling edge-tts")
 
         try:
             asyncio.run(tts._collect_raw("hello", "nope"))
@@ -162,7 +147,6 @@ def main():
     finally:
         tts.edge_tts = orig_edge
         tts.asyncio.sleep = orig_sleep
-        tts.TTS_ATTEMPTS = orig_attempts
         tts.TTS_CHUNK_TIMEOUT_SECONDS = orig_chunk_timeout
         tts.TTS_ATTEMPT_TIMEOUT_SECONDS = orig_attempt_timeout
         tts.TTS_YUE_PASSES = orig_yue_passes

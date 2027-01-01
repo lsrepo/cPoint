@@ -27,11 +27,10 @@ import sys
 
 import edge_tts
 
-# Primary voice per language. Cantonese synthesis walks VOICE_CHAINS
-# if this voice drops or stalls; Mandarin stays on Xiaoxiao.
+# Cantonese only. Synthesis walks VOICE_CHAINS if the primary voice
+# drops or stalls.
 VOICES = {
     "yue": "zh-HK-WanLungNeural",
-    "cmn": "zh-CN-XiaoxiaoNeural",
 }
 
 # Cantonese fallbacks stay zh-HK. A full article can succeed on
@@ -44,20 +43,14 @@ VOICE_CHAINS = {
         "zh-HK-HiuGaaiNeural",
         "zh-HK-HiuMaanNeural",
     ),
-    "cmn": (
-        "zh-CN-XiaoxiaoNeural",
-    ),
 }
 
 CACHE_DIR = "tts_cache"
 
 # edge-tts 7.4.1+ already retries ConnectionClosedBeforeAudio twice
-# (1s, then 2s). GitHub-hosted runners still see bursts where every
-# attempt in that short window is dropped, so wrap the whole request
-# in a longer outer retry. IncompleteAudio is not retried by the
-# library at all, because partial audio has already been yielded.
-TTS_ATTEMPTS = 4
-TTS_RETRY_BASE_SECONDS = 2.0
+# (1s, then 2s). IncompleteAudio is not retried by the library at
+# all, because partial audio has already been yielded. Outer retries
+# walk the Cantonese voice chain instead of hammering one voice.
 COMMUNICATE_MAX_RETRIES = 4
 COMMUNICATE_RETRY_DELAY = 2.0
 
@@ -163,9 +156,7 @@ def _voice_attempts(lang):
     voices = VOICE_CHAINS.get(lang)
     if not voices:
         raise TTSError(f"unsupported lang: {lang}")
-    if lang == "yue":
-        return list(voices) * TTS_YUE_PASSES
-    return [voices[0]] * TTS_ATTEMPTS
+    return list(voices) * TTS_YUE_PASSES
 
 
 async def _collect_raw(text, lang):
@@ -185,16 +176,10 @@ async def _collect_raw(text, lang):
             if attempt == len(voices):
                 break
             next_voice = voices[attempt]
-            wait = 0.0 if next_voice != voice else TTS_RETRY_BASE_SECONDS * (
-                2 ** ((attempt - 1) % TTS_ATTEMPTS)
-            )
             print(
-                f"    TTS {voice} failed ({e}); trying {next_voice}"
-                + (f" after {wait:.1f}s" if wait else ""),
+                f"    TTS {voice} failed ({e}); trying {next_voice}",
                 file=sys.stderr,
             )
-            if wait:
-                await asyncio.sleep(wait)
     raise last_error
 
 
